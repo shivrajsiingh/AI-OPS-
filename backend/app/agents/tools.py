@@ -367,12 +367,13 @@ async def execute_tool(
         pg_note = "pg_stat_statements not queried (SQLite or extension unavailable)."
         if settings.DATABASE_URL.startswith("postgresql"):
             try:
-                rows = db.execute(
-                    text(
-                        "SELECT query, calls, round(mean_exec_time::numeric, 2) AS mean_ms "
-                        "FROM pg_stat_statements ORDER BY mean_exec_time DESC LIMIT 5"
-                    )
-                ).fetchall()
+                with db.begin_nested():
+                    rows = db.execute(
+                        text(
+                            "SELECT query, calls, round(mean_exec_time::numeric, 2) AS mean_ms "
+                            "FROM pg_stat_statements ORDER BY mean_exec_time DESC LIMIT 5"
+                        )
+                    ).fetchall()
                 pg_stats = [
                     {"query": redact_secrets(str(r[0])[:160]), "calls": int(r[1]), "mean_ms": float(r[2])}
                     for r in rows

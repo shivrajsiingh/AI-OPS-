@@ -516,10 +516,13 @@ async def run_agent_investigation(
                 db.commit()
                 await _emit("step_completed", {"step_id": step.id, "step_order": idx, "tool": step.tool_name, "status": "completed"})
             except Exception as exc:
-                step.status = "failed"
-                step.error_message = str(exc)
-                step.completed_at = datetime.now(timezone.utc)
-                db.commit()
+                db.rollback()
+                step_row = db.query(AgentStep).filter(AgentStep.id == step.id).first()
+                if step_row:
+                    step_row.status = "failed"
+                    step_row.error_message = str(exc)
+                    step_row.completed_at = datetime.now(timezone.utc)
+                    db.commit()
                 await _emit("step_failed", {"step_id": step.id, "step_order": idx, "tool": step.tool_name, "error": str(exc)})
 
             await asyncio.sleep(0.05)
