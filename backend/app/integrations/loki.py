@@ -42,3 +42,18 @@ class LokiAdapter(BaseIntegrationAdapter):
                 "message": f"Failed to reach Loki: {exc}",
                 "details": {},
             }
+
+    async def query_range(self, url: str, logql: str, limit: int = 50) -> dict[str, Any]:
+        if not url:
+            return {"ok": False, "error": "Loki NOT CONFIGURED", "streams": []}
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    f"{url.rstrip('/')}/loki/api/v1/query_range",
+                    params={"query": logql, "limit": limit},
+                )
+                if resp.status_code == 200:
+                    return {"ok": True, "streams": resp.json().get("data", {}).get("result", [])}
+                return {"ok": False, "error": f"Loki HTTP {resp.status_code}", "streams": []}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "streams": []}

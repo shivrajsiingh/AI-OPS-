@@ -1,8 +1,9 @@
 """AI OPS FastAPI Application Entrypoint."""
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
 
 from app.agents.orchestrator import broadcaster
 from app.api.v1 import agents, auth, operations, orgs, otel
@@ -58,6 +59,17 @@ def health_check():
         "environment": settings.ENVIRONMENT,
         "demo_mode": settings.DEMO_MODE_ENABLED,
     }
+
+
+AI_OPS_HEALTH_CHECKS = Counter(
+    "ai_ops_health_checks_total", "Total health check requests"
+)
+
+
+@app.get("/metrics")
+def prometheus_metrics():
+    AI_OPS_HEALTH_CHECKS.inc()
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.websocket("/ws/investigations/{task_id}")

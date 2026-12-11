@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_project_in_org
 from app.core.logging import redact_secrets
 from app.database.session import get_db
-from app.models.infrastructure import TelemetryLog, TelemetryTrace
+from app.models.infrastructure import TelemetryLog, TelemetryMetric, TelemetryTrace
 from app.models.user import User
 
 router = APIRouter(prefix="/otel", tags=["opentelemetry"])
@@ -32,6 +32,15 @@ class OTLPLogIngest(BaseModel):
     severity: str = "INFO"
     message: str
     trace_id: str = ""
+
+
+class OTLPMetricIngest(BaseModel):
+    org_id: str
+    project_id: str
+    service_name: str
+    metric_name: str
+    value: float
+    unit: str = ""
 
 
 @router.post("/v1/traces")
@@ -77,3 +86,25 @@ def ingest_log(
     db.add(log)
     db.commit()
     return {"status": "ingested"}
+
+
+@router.post("/v1/metrics")
+def ingest_metric(
+    payload: OTLPMetricIngest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    project, _ = get_project_in_org(payload.org_id, payload.project_id, current_user, db, min_role="engineer")
+    metric = TelemetryMetric(
+        org_id=payload.org_id,
+        project_id=payload.project_id,
+        service_name=payload.service_name,
+        metric_name=payload.metric_name,
+        value=payload.value,
+        unit=payload.unit,
+        source="otel",
+        is_demo=project.is_demo,
+    )
+    db.add(metric)
+    db.commit()
+    return {"status": "ingested", "metric_name": payload.metric_name}

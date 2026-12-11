@@ -9,6 +9,7 @@ from fpdf import FPDF
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_org_membership, get_project_in_org, record_audit_log
+from app.core.config import settings
 from app.core.logging import redact_secrets
 from app.database.session import get_db
 from app.integrations.manager import ADAPTERS, get_adapter
@@ -619,7 +620,15 @@ async def connect_integration(
     if not adapter:
         raise HTTPException(status_code=400, detail="Unsupported integration provider")
 
-    test_res = await adapter.test_connection(payload.config)
+    runtime_config = dict(payload.config)
+    if payload.provider == "github" and not runtime_config.get("token") and settings.GITHUB_TOKEN:
+        runtime_config["token"] = settings.GITHUB_TOKEN
+    elif payload.provider == "prometheus" and not runtime_config.get("url") and settings.PROMETHEUS_URL:
+        runtime_config["url"] = settings.PROMETHEUS_URL
+    elif payload.provider == "loki" and not runtime_config.get("url") and settings.LOKI_URL:
+        runtime_config["url"] = settings.LOKI_URL
+
+    test_res = await adapter.test_connection(runtime_config)
     row = db.query(IntegrationConfig).filter(IntegrationConfig.org_id == org_id, IntegrationConfig.project_id == project_id, IntegrationConfig.provider == payload.provider).first()
     if not row:
         row = IntegrationConfig(org_id=org_id, project_id=project_id, provider=payload.provider, display_name=adapter.display_name)
@@ -652,7 +661,26 @@ async def test_integration(
     if not adapter:
         raise HTTPException(status_code=404, detail="Unknown integration")
     row = db.query(IntegrationConfig).filter(IntegrationConfig.org_id == org_id, IntegrationConfig.project_id == project_id, IntegrationConfig.provider == provider).first()
-    return await adapter.test_connection(row.config_json if row else {})
+    cfg = dict(row.config_json) if row else {}
+    if provider == "github" and settings.GITHUB_TOKEN and cfg.get("token") in (None, "", "***REDACTED***"):
+        cfg["token"] = settings.GITHUB_TOKEN
+    return await adapter.test_connection(cfg)
+
+
+@router.get("/orgs/{org_id}/projects/{project_id}/integrations/github/commits")
+async def get_github_commits(
+    org_id: str,
+    project_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    get_project_in_org(org_id, project_id, current_user, db)
+    row = db.query(IntegrationConfig).filter(IntegrationConfig.org_id == org_id, IntegrationConfig.project_id == project_id, IntegrationConfig.provider == "github").first()
+    repo = (row.config_json or {}).get("repo") if row else ""
+    if not repo:
+        raise HTTPException(status_code=400, detail="GitHub repository not configured")
+    from app.integrations.github import GitHubAdapter
+    return await GitHubAdapter().fetch_recent_commits(repo, token=settings.GITHUB_TOKEN, limit=5)
 
 
 @router.get("/orgs/{org_id}/audit-logs")
