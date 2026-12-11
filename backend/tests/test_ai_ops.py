@@ -31,13 +31,14 @@ def test_secret_redaction():
 
 
 def test_register_login_and_tenant_isolation(client: TestClient):
+    ts = int(time.time() * 1000)
     r1 = client.post(
         "/api/v1/auth/register",
         json={
-            "email": "alice@test-aiops.io",
+            "email": f"alice_{ts}@test-aiops.io",
             "full_name": "Alice Engineer",
             "password": "StrongPassword123!",
-            "organization_name": "Alice Org",
+            "organization_name": f"Alice Org {ts}",
         },
     )
     assert r1.status_code == 201
@@ -47,10 +48,10 @@ def test_register_login_and_tenant_isolation(client: TestClient):
     r2 = client.post(
         "/api/v1/auth/register",
         json={
-            "email": "bob@test-aiops.io",
+            "email": f"bob_{ts}@test-aiops.io",
             "full_name": "Bob Engineer",
             "password": "StrongPassword123!",
-            "organization_name": "Bob Org",
+            "organization_name": f"Bob Org {ts}",
         },
     )
     assert r2.status_code == 201
@@ -75,7 +76,7 @@ def test_register_login_and_tenant_isolation(client: TestClient):
     # Invalid login fails
     bad_login = client.post(
         "/api/v1/auth/login",
-        json={"email": "alice@test-aiops.io", "password": "WrongPassword!"},
+        json={"email": f"alice_{ts}@test-aiops.io", "password": "WrongPassword!"},
     )
     assert bad_login.status_code == 401
 

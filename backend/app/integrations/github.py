@@ -32,7 +32,7 @@ class GitHubAdapter(BaseIntegrationAdapter):
                 "details": {},
             }
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
                 if repo:
                     resp = await client.get(
                         f"{self.base_url}/repos/{repo}",
@@ -96,7 +96,7 @@ class GitHubAdapter(BaseIntegrationAdapter):
         if not repo:
             return {"ok": False, "error": "Repository not configured", "commits": []}
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
                 resp = await client.get(
                     f"{self.base_url}/repos/{repo}/commits",
                     params={"per_page": limit},
