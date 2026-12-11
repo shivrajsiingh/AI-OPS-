@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import ReactECharts from "echarts-for-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Flame, Play, RefreshCw } from "lucide-react";
+import { Activity, Flame, FolderPlus, Play, Plug, RefreshCw } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAppStore } from "@/stores/appStore";
 import { LoadingState, ErrorState, Panel, StatusBadge } from "@/components/ui/Primitives";
@@ -19,9 +19,11 @@ const CHAOS_SCENARIOS = [
 ];
 
 export function CommandCenterView() {
-  const { token, activeOrgId, activeProjectId, setActiveSection } = useAppStore();
+  const { token, organizations, activeOrgId, projects, activeProjectId, setActiveSection } = useAppStore();
   const queryClient = useQueryClient();
   const [chaosLoading, setChaosLoading] = useState<string | null>(null);
+
+  const activeOrg = organizations.find((o) => o.id === activeOrgId);
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["overview", activeOrgId, activeProjectId],
@@ -31,9 +33,68 @@ export function CommandCenterView() {
     refetchInterval: 15000,
   });
 
-  if (!activeOrgId || !activeProjectId) {
-    return <LoadingState message="Select an organization and project..." />;
+  if (!activeOrgId) {
+    return <LoadingState message="Select an organization..." />;
   }
+
+  if (!activeProjectId || (data && data.overall_status === "NO_TELEMETRY" && !data.project?.is_demo)) {
+    return (
+      <div className="space-y-5" data-testid="empty-workspace-onboarding">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-lg font-semibold text-slate-100">Command Center</h2>
+              <StatusBadge status="warn" label="NO TELEMETRY" />
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Organization: {activeOrg?.name} {activeProjectId ? `· Project: ${projects.find((p) => p.id === activeProjectId)?.name}` : "· 0 projects"}
+            </p>
+          </div>
+        </div>
+
+        <Panel
+          title="No infrastructure connected yet."
+          subtitle="This personal workspace starts clean with zero sample services, incidents, or synthetic telemetry."
+        >
+          <div className="space-y-4 text-xs text-slate-300">
+            <p>
+              Connect your infrastructure or ingest OpenTelemetry data to activate live monitoring, topology discovery, and autonomous incident investigation.
+            </p>
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                data-testid="onboarding-create-project-btn"
+                onClick={() => setActiveSection("settings")}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 hover:bg-blue-500 px-3.5 py-2 text-xs font-medium text-white"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                <span>Create Project</span>
+              </button>
+              <button
+                type="button"
+                data-testid="onboarding-connect-integration-btn"
+                onClick={() => setActiveSection("integrations")}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#222b38] bg-[#161d28] hover:bg-[#1e2736] px-3.5 py-2 text-xs font-medium text-slate-200"
+              >
+                <Plug className="h-3.5 w-3.5" />
+                <span>Connect Integration</span>
+              </button>
+              <button
+                type="button"
+                data-testid="onboarding-ingest-telemetry-btn"
+                onClick={() => setActiveSection("observability")}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#222b38] bg-[#161d28] hover:bg-[#1e2736] px-3.5 py-2 text-xs font-medium text-slate-200"
+              >
+                <Activity className="h-3.5 w-3.5" />
+                <span>Ingest Telemetry (OTel)</span>
+              </button>
+            </div>
+          </div>
+        </Panel>
+      </div>
+    );
+  }
+
   if (isLoading) return <LoadingState message="Loading Command Center..." />;
   if (error) return <ErrorState message={(error as Error).message} />;
 

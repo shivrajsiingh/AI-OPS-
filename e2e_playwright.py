@@ -73,7 +73,7 @@ def run_e2e():
         page.click('[data-testid="reset-demo-btn"]')
         page.wait_for_timeout(800)
 
-        # 6. Logout & Register new user
+        # 6. Logout & Register new user -> verify empty personal workspace
         page.click('[data-testid="logout-btn"]')
         page.wait_for_selector('[data-testid="demo-login-btn"]', timeout=10000)
         page.click("text=Create Account")
@@ -83,7 +83,15 @@ def run_e2e():
         page.fill('input[placeholder="engineer@company.com"]', unique_email)
         page.fill('input[placeholder="Minimum 8 characters"]', "SecurePass123!")
         page.click("text=Create Organization & Account")
-        page.wait_for_selector("text=Command Center", timeout=15000)
+        page.wait_for_selector('[data-testid="empty-workspace-onboarding"]', timeout=15000)
+        page.wait_for_selector("text=No infrastructure connected yet.", timeout=5000)
+        page.screenshot(path=os.path.join(SCREENSHOT_DIR, "04_personal_empty_workspace.png"))
+
+        # Verify real investigation is disabled in empty personal workspace
+        page.click('[data-testid="nav-agent-workspace"]')
+        page.wait_for_selector('[data-testid="investigation-disabled-banner"]', timeout=10000)
+        assert page.is_disabled('[data-testid="run-investigation-btn"]')
+        page.screenshot(path=os.path.join(SCREENSHOT_DIR, "05_personal_agent_disabled.png"))
 
         browser.close()
 

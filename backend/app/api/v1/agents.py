@@ -6,12 +6,75 @@ from sqlalchemy.orm import Session
 from app.agents.orchestrator import run_agent_investigation
 from app.api.deps import get_current_user, get_project_in_org, record_audit_log
 from app.database.session import get_db
-from app.models.agent import AgentTask
+from app.models.agent import AgentTask, IntegrationConfig
+from app.models.infrastructure import (
+    InfraResource,
+    TelemetryLog,
+    TelemetryMetric,
+    TelemetryTrace,
+)
+from app.models.operations import Deployment, SecurityFinding
 from app.models.user import User
 from app.schemas.agent import AgentTaskCreate, AgentTaskOut, ChaosTriggerRequest
 from app.services.demo_service import reset_demo_environment, trigger_chaos_scenario
 
 router = APIRouter(tags=["agents"])
+
+
+def _check_evidence_availability(db: Session, org_id: str, project_id: str, is_demo: bool) -> dict:
+    if is_demo:
+        return {
+            "ready": True,
+            "is_demo": True,
+            "missing_evidence": [],
+            "unavailable_integrations": [],
+        }
+
+    has_resources = db.query(InfraResource.id).filter(InfraResource.org_id == org_id, InfraResource.project_id == project_id).first() is not None
+    has_logs = db.query(TelemetryLog.id).filter(TelemetryLog.org_id == org_id, TelemetryLog.project_id == project_id).first() is not None
+    has_metrics = db.query(TelemetryMetric.id).filter(TelemetryMetric.org_id == org_id, TelemetryMetric.project_id == project_id).first() is not None
+    has_traces = db.query(TelemetryTrace.id).filter(TelemetryTrace.org_id == org_id, TelemetryTrace.project_id == project_id).first() is not None
+    has_deployments = db.query(Deployment.id).filter(Deployment.org_id == org_id, Deployment.project_id == project_id).first() is not None
+    has_findings = db.query(SecurityFinding.id).filter(SecurityFinding.org_id == org_id, SecurityFinding.project_id == project_id).first() is not None
+
+    integrations = db.query(IntegrationConfig).filter(IntegrationConfig.org_id == org_id, IntegrationConfig.project_id == project_id).all()
+    connected_external = [
+        i.provider for i in integrations
+        if i.status == "connected" and i.provider in ("prometheus", "loki", "github", "docker")
+    ]
+    unavailable = [
+        p for p in ("prometheus", "loki", "github", "docker")
+        if p not in connected_external
+    ]
+
+    missing = []
+    if not has_resources:
+        missing.append("infrastructure_resources")
+    if not has_logs:
+        missing.append("logs")
+    if not has_metrics:
+        missing.append("metrics")
+    if not has_traces:
+        missing.append("traces")
+
+    has_any_evidence = any([has_resources, has_logs, has_metrics, has_traces, has_deployments, has_findings, bool(connected_external)])
+    return {
+        "ready": has_any_evidence,
+        "is_demo": False,
+        "missing_evidence": missing,
+        "unavailable_integrations": unavailable,
+    }
+
+
+@router.get("/orgs/{org_id}/projects/{project_id}/agents/readiness")
+def get_investigation_readiness(
+    org_id: str,
+    project_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    project, _ = get_project_in_org(org_id, project_id, current_user, db, min_role="viewer")
+    return _check_evidence_availability(db, org_id, project_id, project.is_demo)
 
 
 @router.post(
@@ -27,6 +90,17 @@ async def start_investigation(
     db: Session = Depends(get_db),
 ):
     project, _ = get_project_in_org(org_id, project_id, current_user, db, min_role="viewer")
+    readiness = _check_evidence_availability(db, org_id, project_id, project.is_demo)
+    if not readiness["ready"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "NO_EVIDENCE_SOURCES",
+                "message": "Real incident investigation is disabled because no infrastructure or telemetry sources are connected.",
+                "missing_evidence": readiness["missing_evidence"],
+                "unavailable_integrations": readiness["unavailable_integrations"],
+            },
+        )
     task = AgentTask(
         org_id=org_id,
         project_id=project_id,

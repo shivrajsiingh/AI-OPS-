@@ -84,9 +84,30 @@ def test_unexpected_inputs_and_missing_evidence(client: TestClient):
     token = reg.json()["access_token"]
     org_id = reg.json()["organizations"][0]["id"]
     headers = {"Authorization": f"Bearer {token}"}
-    project_id = client.get(f"/api/v1/orgs/{org_id}/projects", headers=headers).json()[0]["id"]
+    # 1. Personal registration starts with 0 projects (empty workspace)
+    projects = client.get(f"/api/v1/orgs/{org_id}/projects", headers=headers).json()
+    assert projects == []
 
-    # 1. Invalid short/empty prompt rejected cleanly (422)
+    # Create a personal project (still 0 telemetry/integrations)
+    proj = client.post(
+        f"/api/v1/orgs/{org_id}/projects",
+        headers=headers,
+        json={"name": "personal-api", "environment": "production"},
+    )
+    assert proj.status_code == 201
+    project_id = proj.json()["id"]
+
+    # Readiness check must report ready=False and list missing evidence & unavailable integrations
+    readiness = client.get(
+        f"/api/v1/orgs/{org_id}/projects/{project_id}/agents/readiness",
+        headers=headers,
+    )
+    assert readiness.status_code == 200
+    assert readiness.json()["ready"] is False
+    assert "logs" in readiness.json()["missing_evidence"]
+    assert "prometheus" in readiness.json()["unavailable_integrations"]
+
+    # 2. Invalid short/empty prompt rejected cleanly (422)
     bad = client.post(
         f"/api/v1/orgs/{org_id}/projects/{project_id}/agents/investigate",
         headers=headers,
@@ -94,19 +115,16 @@ def test_unexpected_inputs_and_missing_evidence(client: TestClient):
     )
     assert bad.status_code == 422
 
-    # 2. Investigation on project with ZERO telemetry -> must NOT fabricate findings
-    empty_inv = client.post(
+    # 3. Investigation on empty personal project is disabled (400 NO_EVIDENCE_SOURCES)
+    blocked_inv = client.post(
         f"/api/v1/orgs/{org_id}/projects/{project_id}/agents/investigate",
         headers=headers,
         json={"prompt": "Investigate high latency in empty project"},
     )
-    assert empty_inv.status_code == 201
-    report = empty_inv.json()["report_json"]
-    assert report["verification_status"] == "PARTIAL_EVIDENCE"
-    assert "No logs available" in report["remaining_uncertainties"]
-    assert "No metrics available" in report["remaining_uncertainties"]
+    assert blocked_inv.status_code == 400
+    assert blocked_inv.json()["detail"]["code"] == "NO_EVIDENCE_SOURCES"
 
-    # 3. Anomaly detection with insufficient data
+    # 4. Anomaly detection with insufficient data
     anom = client.get(f"/api/v1/orgs/{org_id}/projects/{project_id}/anomalies", headers=headers).json()
     assert anom["status"] == "insufficient_data"
     assert anom["data_points_analyzed"] == 0
@@ -128,7 +146,13 @@ def test_rbac_and_approval_enforcement(client: TestClient):
     owner_token = owner_reg.json()["access_token"]
     org_id = owner_reg.json()["organizations"][0]["id"]
     owner_headers = {"Authorization": f"Bearer {owner_token}"}
-    project_id = client.get(f"/api/v1/orgs/{org_id}/projects", headers=owner_headers).json()[0]["id"]
+    proj_create = client.post(
+        f"/api/v1/orgs/{org_id}/projects",
+        headers=owner_headers,
+        json={"name": "rbac-service", "environment": "production"},
+    )
+    assert proj_create.status_code == 201
+    project_id = proj_create.json()["id"]
 
     # Viewer registers and is added as 'viewer' in Owner's org
     viewer_reg = client.post(
@@ -173,7 +197,13 @@ def test_otel_ingestion_and_secret_redaction(client: TestClient):
     token = reg.json()["access_token"]
     org_id = reg.json()["organizations"][0]["id"]
     headers = {"Authorization": f"Bearer {token}"}
-    project_id = client.get(f"/api/v1/orgs/{org_id}/projects", headers=headers).json()[0]["id"]
+    proj_create = client.post(
+        f"/api/v1/orgs/{org_id}/projects",
+        headers=headers,
+        json={"name": "otel-service", "environment": "production"},
+    )
+    assert proj_create.status_code == 201
+    project_id = proj_create.json()["id"]
 
     tr_res = client.post(
         "/api/v1/otel/v1/traces",

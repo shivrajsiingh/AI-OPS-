@@ -72,16 +72,6 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.flush()
 
     db.add(OrganizationMember(org_id=org.id, user_id=user.id, role="owner"))
-    db.add(
-        Project(
-            org_id=org.id,
-            name="core-platform",
-            slug="core-platform",
-            environment="production",
-            description="Default production project",
-            is_demo=False,
-        )
-    )
     db.commit()
     db.refresh(user)
 

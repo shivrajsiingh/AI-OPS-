@@ -43,6 +43,9 @@ export const useAppStore = create<AppState>()(
           user,
           organizations: orgs,
           activeOrgId: orgs[0]?.id ?? null,
+          projects: [],
+          activeProjectId: null,
+          activeSection: "command-center",
         }),
       setOrganizations: (organizations) => set({ organizations }),
       setActiveOrgId: (activeOrgId) =>
@@ -67,6 +70,7 @@ export const useAppStore = create<AppState>()(
           activeOrgId: null,
           projects: [],
           activeProjectId: null,
+          activeSection: "command-center",
         }),
     }),
     { name: "ai-ops-session" }

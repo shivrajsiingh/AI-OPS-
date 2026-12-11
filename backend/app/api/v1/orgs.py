@@ -57,16 +57,6 @@ def create_organization(
     db.add(org)
     db.flush()
     db.add(OrganizationMember(org_id=org.id, user_id=current_user.id, role="owner"))
-    db.add(
-        Project(
-            org_id=org.id,
-            name="default-service",
-            slug="default-service",
-            environment="production",
-            description="Initial project",
-            is_demo=False,
-        )
-    )
     db.commit()
     db.refresh(org)
 

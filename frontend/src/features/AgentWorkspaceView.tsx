@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, CheckCircle2, Loader2, Play, ShieldAlert, XCircle } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, Loader2, Play, ShieldAlert, XCircle } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAppStore } from "@/stores/appStore";
 import type { AgentTask } from "@/types";
@@ -17,12 +17,35 @@ const DEMO_PROMPTS = [
 ];
 
 export function AgentWorkspaceView() {
-  const { token, activeOrgId, activeProjectId } = useAppStore();
+  const { token, activeOrgId, projects, activeProjectId, setActiveSection } = useAppStore();
+  const activeProject = projects.find((p) => p.id === activeProjectId);
+  const isDemoProject = !!activeProject?.is_demo;
+
   const queryClient = useQueryClient();
-  const [prompt, setPrompt] = useState(DEMO_PROMPTS[0]);
+  const [prompt, setPrompt] = useState("");
   const [running, setRunning] = useState(false);
   const [selectedTask, setSelectedTask] = useState<AgentTask | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedTask(null);
+    setError(null);
+    setPrompt(isDemoProject ? DEMO_PROMPTS[0] : "");
+  }, [activeOrgId, activeProjectId, isDemoProject]);
+
+  const { data: readiness } = useQuery<{
+    ready: boolean;
+    is_demo: boolean;
+    missing_evidence: string[];
+    unavailable_integrations: string[];
+  }>({
+    queryKey: ["agent-readiness", activeOrgId, activeProjectId],
+    queryFn: () =>
+      apiFetch(`/orgs/${activeOrgId}/projects/${activeProjectId}/agents/readiness`, { token }),
+    enabled: !!token && !!activeOrgId && !!activeProjectId,
+  });
+
+  const canInvestigate = isDemoProject || (!!activeProjectId && !!readiness?.ready);
 
   const { data: history = [] } = useQuery<AgentTask[]>({
     queryKey: ["agent-tasks", activeOrgId, activeProjectId],
@@ -89,6 +112,36 @@ export function AgentWorkspaceView() {
         </p>
       </div>
 
+      {/* Unavailable Evidence Gate for Personal Workspaces */}
+      {!canInvestigate && (
+        <div
+          data-testid="investigation-disabled-banner"
+          className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200 space-y-2"
+        >
+          <div className="flex items-center gap-2 font-semibold text-amber-300">
+            <AlertTriangle className="h-4 w-4" />
+            <span>Real incident investigation is disabled: no infrastructure or telemetry sources are connected.</span>
+          </div>
+          {!activeProjectId ? (
+            <p className="text-amber-200/80">Create a project first, then connect an integration or ingest OpenTelemetry data.</p>
+          ) : (
+            <div className="space-y-1 text-[11px] text-amber-200/80">
+              <div>Missing Evidence: {(readiness?.missing_evidence || ["infrastructure_resources", "logs", "metrics", "traces"]).join(", ")}</div>
+              <div>Unavailable Integrations: {(readiness?.unavailable_integrations || ["prometheus", "loki", "github", "docker"]).join(", ")}</div>
+            </div>
+          )}
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setActiveSection("integrations")}
+              className="rounded border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1 text-[11px] font-medium text-amber-200"
+            >
+              Connect Integrations
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Natural Language Task Input */}
       <Panel>
         <form onSubmit={runInvestigation} className="space-y-3">
@@ -96,14 +149,19 @@ export function AgentWorkspaceView() {
             <input
               type="text"
               value={prompt}
+              disabled={!canInvestigate}
               onChange={(e) => setPrompt(e.target.value)}
               data-testid="agent-prompt-input"
-              placeholder="Describe an operational issue (e.g., Investigate why checkout-service is experiencing high latency)..."
-              className="flex-1 rounded-md border border-[#222b38] bg-[#090c10] px-3.5 py-2 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+              placeholder={
+                isDemoProject
+                  ? "Describe a demo scenario (e.g., Investigate why checkout-service is experiencing high latency)..."
+                  : "Describe an operational issue once telemetry or integrations are connected..."
+              }
+              className="flex-1 rounded-md border border-[#222b38] bg-[#090c10] px-3.5 py-2 text-xs text-slate-100 disabled:opacity-50 focus:border-blue-500 focus:outline-none"
             />
             <button
               type="submit"
-              disabled={running}
+              disabled={running || !canInvestigate || !prompt.trim()}
               data-testid="run-investigation-btn"
               className="inline-flex items-center gap-2 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
             >
@@ -111,18 +169,20 @@ export function AgentWorkspaceView() {
               <span>{running ? "Investigating..." : "Run Investigation"}</span>
             </button>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {DEMO_PROMPTS.map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setPrompt(p)}
-                className="rounded border border-[#222b38] bg-[#090c10] hover:border-slate-600 px-2.5 py-1 text-[11px] text-slate-400 hover:text-slate-200 transition"
-              >
-                {p}
-              </button>
-            ))}
-          </div>
+          {isDemoProject && (
+            <div className="flex flex-wrap gap-1.5">
+              {DEMO_PROMPTS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPrompt(p)}
+                  className="rounded border border-[#222b38] bg-[#090c10] hover:border-slate-600 px-2.5 py-1 text-[11px] text-slate-400 hover:text-slate-200 transition"
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          )}
           {error && <p className="text-xs text-red-400">{error}</p>}
         </form>
       </Panel>
