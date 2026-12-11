@@ -1,8 +1,10 @@
 """Executable diagnostic tools for AI OPS agents."""
 
 from typing import Any
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.logging import redact_secrets
 from app.integrations.osv import OSVAdapter
 from app.models.agent import OperationalMemory
@@ -256,6 +258,143 @@ async def execute_tool(
                 }
                 for i in incidents
             ],
+        }
+
+    if tool_name == "query_endpoint_metrics":
+        traces = (
+            db.query(TelemetryTrace)
+            .filter(TelemetryTrace.org_id == org_id, TelemetryTrace.project_id == project_id)
+            .order_by(TelemetryTrace.timestamp.desc())
+            .limit(200)
+            .all()
+        )
+        if not traces:
+            return {
+                "available": False,
+                "status": "NOT_AVAILABLE",
+                "message": "Endpoint-level trace telemetry is unavailable for this project.",
+                "endpoints": [],
+                "high_latency_endpoints": [],
+            }
+
+        grouped: dict[tuple[str, str], list[TelemetryTrace]] = {}
+        for t in traces:
+            grouped.setdefault((t.root_service, t.operation_name), []).append(t)
+
+        endpoints = []
+        for (svc, op), items in grouped.items():
+            durations = sorted(t.duration_ms for t in items)
+            avg_ms = round(sum(durations) / len(durations), 2)
+            p95_ms = (
+                round(durations[min(len(durations) - 1, int(0.95 * (len(durations) - 1)))], 2)
+                if len(durations) >= 5
+                else None
+            )
+            err_cnt = sum(1 for t in items if t.status_code >= 500)
+            endpoints.append(
+                {
+                    "service": svc,
+                    "operation_name": op,
+                    "request_count": len(items),
+                    "avg_duration_ms": avg_ms,
+                    "p95_duration_ms": p95_ms,
+                    "p95_note": None if p95_ms is not None else "Insufficient samples for p95 (<5)",
+                    "error_count": err_cnt,
+                }
+            )
+        endpoints.sort(key=lambda e: e["avg_duration_ms"], reverse=True)
+        high_latency = [
+            e
+            for e in endpoints
+            if e["avg_duration_ms"] >= 500.0 or (e["p95_duration_ms"] or 0.0) >= 500.0
+        ]
+        return {
+            "available": True,
+            "status": "AVAILABLE",
+            "total_traces_analyzed": len(traces),
+            "endpoints": endpoints[:15],
+            "high_latency_endpoints": high_latency[:10],
+        }
+
+    if tool_name == "query_slow_db_queries":
+        traces = (
+            db.query(TelemetryTrace)
+            .filter(TelemetryTrace.org_id == org_id, TelemetryTrace.project_id == project_id)
+            .order_by(TelemetryTrace.timestamp.desc())
+            .limit(100)
+            .all()
+        )
+        db_keywords = ("postgres", "mysql", "db", "sql", "select", "insert", "update", "delete", "query", "lock", "redis")
+        db_spans = []
+        for t in traces:
+            for sp in t.spans_json or []:
+                svc = str(sp.get("service", "")).lower()
+                op = str(sp.get("operation", "")).lower()
+                dur = float(sp.get("duration_ms", 0.0) or 0.0)
+                if any(k in svc or k in op for k in db_keywords):
+                    db_spans.append(
+                        {
+                            "trace_id": t.trace_id,
+                            "root_service": t.root_service,
+                            "root_operation": t.operation_name,
+                            "db_service": sp.get("service", "db"),
+                            "db_operation": sp.get("operation", "query"),
+                            "duration_ms": dur,
+                            "is_slow": dur >= 250.0,
+                        }
+                    )
+        db_spans.sort(key=lambda s: s["duration_ms"], reverse=True)
+
+        sql_logs = (
+            db.query(TelemetryLog)
+            .filter(TelemetryLog.org_id == org_id, TelemetryLog.project_id == project_id)
+            .order_by(TelemetryLog.timestamp.desc())
+            .limit(50)
+            .all()
+        )
+        slow_sql_logs = [
+            {
+                "service": l.service_name,
+                "severity": l.severity,
+                "message": redact_secrets(l.message),
+                "trace_id": l.trace_id,
+            }
+            for l in sql_logs
+            if any(k in l.message.lower() for k in ("sql", "query", "lock wait", "postgres", "pool", "too many clients"))
+        ]
+
+        pg_stats = None
+        pg_note = "pg_stat_statements not queried (SQLite or extension unavailable)."
+        if settings.DATABASE_URL.startswith("postgresql"):
+            try:
+                rows = db.execute(
+                    text(
+                        "SELECT query, calls, round(mean_exec_time::numeric, 2) AS mean_ms "
+                        "FROM pg_stat_statements ORDER BY mean_exec_time DESC LIMIT 5"
+                    )
+                ).fetchall()
+                pg_stats = [
+                    {"query": redact_secrets(str(r[0])[:160]), "calls": int(r[1]), "mean_ms": float(r[2])}
+                    for r in rows
+                ]
+                pg_note = "Queried pg_stat_statements."
+            except Exception:
+                pg_note = "pg_stat_statements extension not enabled or insufficient permissions."
+
+        available = bool(db_spans or slow_sql_logs or pg_stats)
+        return {
+            "available": available,
+            "status": "AVAILABLE" if available else "NOT_AVAILABLE",
+            "message": (
+                "Database span/log telemetry collected."
+                if available
+                else "NOT AVAILABLE: No database trace spans, SQL logs, or pg_stat_statements data exist."
+            ),
+            "db_spans": db_spans[:10],
+            "slow_db_spans": [s for s in db_spans if s["is_slow"]][:10],
+            "slow_sql_logs": slow_sql_logs[:10],
+            "pg_stat_statements": pg_stats,
+            "pg_stat_note": pg_note,
         }
 
     raise ValueError(f"Unknown tool: {tool_name}")
