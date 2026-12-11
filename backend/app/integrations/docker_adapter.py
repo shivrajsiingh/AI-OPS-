@@ -2,9 +2,24 @@
 
 import asyncio
 import json
+import os
+import shutil
 from typing import Any
 
 from app.integrations.base import BaseIntegrationAdapter
+
+
+def _find_docker_bin() -> str:
+    found = shutil.which("docker")
+    if found:
+        return found
+    for candidate in (
+        r"C:\Users\adars\AppData\Local\Programs\DockerDesktop\resources\bin\docker.exe",
+        r"C:\Program Files\Docker\Docker\resources\bin\docker.exe",
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return "docker"
 
 
 class DockerAdapter(BaseIntegrationAdapter):
@@ -12,9 +27,10 @@ class DockerAdapter(BaseIntegrationAdapter):
     display_name = "Docker Engine"
 
     async def test_connection(self, config: dict[str, Any]) -> dict[str, Any]:
+        docker_bin = _find_docker_bin()
         try:
             proc = await asyncio.create_subprocess_exec(
-                "docker",
+                docker_bin,
                 "ps",
                 "--format",
                 "{{json .}}",

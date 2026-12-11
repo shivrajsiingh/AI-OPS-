@@ -1,4 +1,4 @@
-"""Capture live screenshot of Integrations Center after connecting GitHub in UI."""
+"""Capture live screenshot of Integrations Center with GitHub, Prometheus, and Loki connected."""
 
 import os
 from playwright.sync_api import sync_playwright
@@ -17,11 +17,22 @@ def capture():
         page.wait_for_selector("text=Command Center", timeout=15000)
         page.click('[data-testid="nav-integrations"]')
         page.wait_for_selector("text=Integrations Center", timeout=10000)
-        # Connect GitHub to fastapi/fastapi in UI
-        page.fill('input[placeholder*="owner/repo"]', "fastapi/fastapi")
-        page.click('button:has-text("Connect & Test") >> nth=0')
-        page.wait_for_timeout(1500)
-        page.screenshot(path=os.path.join(SCREENSHOT_DIR, "06_integrations_center.png"))
+
+        inputs = page.locator('input[type="text"]')
+        # 0=global search, 1=github, 2=prometheus, 3=loki
+        inputs.nth(1).fill("fastapi/fastapi")
+        page.locator('button:has-text("Connect & Test")').nth(0).click()
+        page.wait_for_timeout(1200)
+
+        inputs.nth(2).fill("http://prometheus:9090")
+        page.locator('button:has-text("Connect & Test")').nth(1).click()
+        page.wait_for_timeout(1200)
+
+        inputs.nth(3).fill("http://loki:3100")
+        page.locator('button:has-text("Connect & Test")').nth(2).click()
+        page.wait_for_timeout(1200)
+
+        page.screenshot(path=os.path.join(SCREENSHOT_DIR, "07_integrations_live_docker.png"))
         b.close()
 
 
