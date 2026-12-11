@@ -98,6 +98,18 @@ def test_demo_mode_chaos_and_agent_evaluation(client: TestClient):
     )
     assert reset_res.status_code == 200
 
+    # Healthy Baseline ("none") must report HEALTHY and 0 active incidents
+    none_res = client.post(
+        f"/api/v1/orgs/{org_id}/projects/{project_id}/demo/chaos",
+        headers=headers,
+        json={"scenario": "none"},
+    )
+    assert none_res.status_code == 200
+    ov_none = client.get(f"/api/v1/orgs/{org_id}/projects/{project_id}/overview", headers=headers).json()
+    assert ov_none["overall_status"] == "HEALTHY"
+    assert ov_none["kpis"]["active_incidents"] == 0
+    client.post(f"/api/v1/orgs/{org_id}/projects/{project_id}/demo/reset", headers=headers)
+
     # 5 Repeatable Agent Evaluation Tasks
     eval_scenarios = [
         ("none", None),

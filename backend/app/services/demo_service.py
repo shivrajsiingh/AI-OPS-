@@ -516,6 +516,10 @@ def trigger_chaos_scenario(
             checkout.status, checkout.latency_ms, checkout.error_rate_pct, checkout.cpu_pct = "healthy", 185.0, 0.2, 36.0
         if pg:
             pg.status, pg.latency_ms, pg.cpu_pct = "healthy", 18.0, 32.0
+        for inc in db.query(Incident).filter(Incident.project_id == project_id, Incident.status.notin_(["RESOLVED", "CLOSED"])).all():
+            inc.status = "RESOLVED"
+            inc.resolved_at = now
+        db.query(TelemetryLog).filter(TelemetryLog.project_id == project_id, TelemetryLog.severity.in_(["ERROR", "CRITICAL"])).delete(synchronize_session=False)
     elif scenario == "service_unavailable":
         if worker:
             worker.status, worker.error_rate_pct, worker.latency_ms = "down", 100.0, 0.0
