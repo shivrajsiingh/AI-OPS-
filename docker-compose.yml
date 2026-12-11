@@ -86,6 +86,9 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-ai-ops-docker-secret-change-me}
       CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
       DEMO_MODE_ENABLED: "true"
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      AI_FALLBACK_PROVIDER: ${AI_FALLBACK_PROVIDER:-local_evidence_engine}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}

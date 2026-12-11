@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.agents.llm import llm_adapter
 from app.agents.orchestrator import run_agent_investigation
 from app.api.deps import get_current_user, get_project_in_org, record_audit_log
 from app.database.session import get_db
@@ -64,6 +65,14 @@ def _check_evidence_availability(db: Session, org_id: str, project_id: str, is_d
         "missing_evidence": missing,
         "unavailable_integrations": unavailable,
     }
+
+
+@router.get("/agents/ai-status")
+def get_ai_engine_status(
+    current_user: User = Depends(get_current_user),
+):
+    """Return safe, secret-free AI reasoning engine configuration and fallback status."""
+    return llm_adapter.get_ai_status()
 
 
 @router.get("/orgs/{org_id}/projects/{project_id}/agents/readiness")

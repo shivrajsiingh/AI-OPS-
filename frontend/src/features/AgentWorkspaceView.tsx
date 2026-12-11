@@ -33,6 +33,20 @@ export function AgentWorkspaceView() {
     setPrompt(isDemoProject ? DEMO_PROMPTS[0] : "");
   }, [activeOrgId, activeProjectId, isDemoProject]);
 
+  const { data: aiStatus } = useQuery<{
+    configured_provider: string;
+    active_provider: string;
+    fallback_provider: string;
+    model: string;
+    gemini_model: string;
+    api_key_configured: boolean;
+    status: string;
+  }>({
+    queryKey: ["ai-status"],
+    queryFn: () => apiFetch("/agents/ai-status", { token }),
+    enabled: !!token,
+  });
+
   const { data: readiness } = useQuery<{
     ready: boolean;
     is_demo: boolean;
@@ -105,11 +119,30 @@ export function AgentWorkspaceView() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h2 className="text-lg font-semibold text-slate-100">AI Agent Workspace</h2>
-        <p className="text-xs text-slate-400">
-          Describe an operational problem. Multi-agent LangGraph orchestration plans, executes real diagnostic tools, verifies evidence, and proposes approval-gated remediation.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-100">AI Agent Workspace</h2>
+          <p className="text-xs text-slate-400">
+            Describe an operational problem. Multi-agent LangGraph orchestration plans, executes real diagnostic tools, verifies evidence, and proposes approval-gated remediation.
+          </p>
+        </div>
+
+        {aiStatus && (
+          <div
+            data-testid="ai-engine-status-bar"
+            className="rounded-md border border-[#222b38] bg-[#0f141c] px-3 py-2 text-[11px] flex flex-wrap items-center gap-2"
+          >
+            <span className="text-slate-400">Engine:</span>
+            <span className="font-mono font-semibold text-slate-100">{aiStatus.active_provider}</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-slate-400">Model:</span>
+            <span className="font-mono text-blue-400">{aiStatus.model}</span>
+            <StatusBadge
+              status={aiStatus.api_key_configured ? "ok" : "warn"}
+              label={aiStatus.api_key_configured ? "GEMINI READY" : "LOCAL FALLBACK"}
+            />
+          </div>
+        )}
       </div>
 
       {/* Unavailable Evidence Gate for Personal Workspaces */}
@@ -321,10 +354,15 @@ export function AgentWorkspaceView() {
               {activeTask.report_json?.root_cause && (
                 <Panel
                   title="Verified Investigation Report"
-                  subtitle={`Verification: ${activeTask.report_json.verification_status} · Confidence: ${Math.round((activeTask.confidence_score || 0) * 100)}% · Engine: ${activeTask.report_json.llm_provider}`}
+                  subtitle={`Verification: ${activeTask.report_json.verification_status} · Confidence: ${Math.round((activeTask.confidence_score || 0) * 100)}% · Engine: ${activeTask.report_json.llm_provider}${activeTask.report_json.llm_model ? ` (${activeTask.report_json.llm_model})` : ""}`}
                   action={<StatusBadge status={activeTask.report_json.verification_status || "verified"} />}
                 >
                   <div className="space-y-4 text-xs" data-testid="investigation-report">
+                    {activeTask.report_json.fallback_used && activeTask.report_json.fallback_reason && (
+                      <div className="rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                        Fallback Active ({activeTask.report_json.ai_error_category || "fallback"}): {activeTask.report_json.fallback_reason}
+                      </div>
+                    )}
                     <div>
                       <div className="font-semibold text-slate-400 uppercase text-[10px]">
                         Root Cause
@@ -379,6 +417,26 @@ export function AgentWorkspaceView() {
                         </div>
                       </div>
                     </div>
+
+                    {(activeTask.report_json.follow_up_questions || []).length > 0 && (
+                      <div className="pt-2 border-t border-[#222b38]">
+                        <div className="font-semibold text-slate-400 uppercase text-[10px] mb-1.5">
+                          Suggested Follow-Up Questions
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(activeTask.report_json.follow_up_questions || []).map((q, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => setPrompt(q)}
+                              className="rounded border border-[#222b38] bg-[#090c10] hover:border-blue-500/50 px-2.5 py-1 text-[11px] text-slate-300 transition"
+                            >
+                              {q}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </Panel>
               )}

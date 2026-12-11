@@ -59,10 +59,16 @@ export interface AgentTask {
     relevant_traces?: Array<Record<string, any>>;
     operational_memory_matches?: Array<Record<string, any>>;
     recommended_solution?: string;
+    remediation_explanation?: string;
+    follow_up_questions?: string[];
     risk_assessment?: string;
     verification_status?: string;
     confidence_score?: number;
     llm_provider?: string;
+    llm_model?: string;
+    fallback_used?: boolean;
+    fallback_reason?: string | null;
+    ai_error_category?: string | null;
     remaining_uncertainties?: string[];
     agents_invoked?: string[];
   };

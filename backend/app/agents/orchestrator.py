@@ -349,8 +349,23 @@ def _synthesize_evidence_report(
         },
         "operational_memory_matches": memories[:3],
         "recommended_solution": recommended_solution,
+        "remediation_explanation": (
+            proposed_approval["impact_summary"]
+            if "proposed_approval" in locals() and proposed_approval
+            else "No state-mutating remediation proposed."
+        ),
+        "follow_up_questions": [
+            f"What changed in {affected_services[0]} before this issue started?"
+            if affected_services
+            else "Which service should be instrumented with OpenTelemetry first?",
+            "Are downstream database or cache connections within normal pool limits?",
+        ],
         "risk_assessment": risk_assessment,
-        "llm_provider": llm_adapter.active_provider(),
+        "llm_provider": "local_evidence_engine",
+        "llm_model": "deterministic-evidence-v1",
+        "fallback_used": False,
+        "fallback_reason": None,
+        "ai_error_category": None,
         "agents_invoked": selected_agents,
     }
     return report, proposed_approval
@@ -517,18 +532,49 @@ async def run_agent_investigation(
             state["prompt"], state["evidence"], state["selected_agents"]
         )
         if llm_adapter.active_provider() != "local_evidence_engine":
-            llm_res = await llm_adapter.generate_json(
-                "You are AI OPS IncidentCommanderAgent. Refine root_cause and recommended_solution strictly from the provided JSON evidence. Return JSON with keys: root_cause, recommended_solution.",
-                str({
-                    "prompt": state["prompt"],
-                    "evidence_summary": report["supporting_evidence"],
-                    "contributing_factors": report["contributing_factors"],
-                    "operational_memory": report["operational_memory_matches"],
-                }),
+            system_msg = (
+                "You are AI OPS IncidentCommanderAgent. Correlate ONLY the provided diagnostic evidence. "
+                "Do NOT invent logs, metrics, traces, endpoints, or SQL queries. "
+                "Return strict JSON with keys: root_cause (string), recommended_solution (string), "
+                "remediation_explanation (string), follow_up_questions (array of up to 3 short strings)."
             )
-            if llm_res.get("data"):
-                report["root_cause"] = llm_res["data"].get("root_cause", report["root_cause"])
-                report["recommended_solution"] = llm_res["data"].get("recommended_solution", report["recommended_solution"])
+            user_ctx = str({
+                "prompt": state["prompt"],
+                "supporting_evidence": report["supporting_evidence"][:6],
+                "contributing_factors": report["contributing_factors"][:4],
+                "operational_memory": report["operational_memory_matches"][:2],
+                "endpoint_metrics": report["endpoint_metrics"][:3],
+                "db_query_diagnostics": report["db_query_diagnostics"],
+                "proposed_remediation": proposed_approval["title"] if proposed_approval else None,
+            })
+            llm_res = await llm_adapter.generate_json(system_msg, user_ctx)
+            if llm_res.get("data") and isinstance(llm_res["data"], dict):
+                data = llm_res["data"]
+                if data.get("root_cause"):
+                    report["root_cause"] = str(data["root_cause"])
+                if data.get("recommended_solution"):
+                    report["recommended_solution"] = str(data["recommended_solution"])
+                if data.get("remediation_explanation"):
+                    report["remediation_explanation"] = str(data["remediation_explanation"])
+                if isinstance(data.get("follow_up_questions"), list):
+                    report["follow_up_questions"] = [str(q) for q in data["follow_up_questions"][:3]]
+                report["llm_provider"] = llm_res["provider"]
+                report["llm_model"] = llm_res["model"]
+                report["fallback_used"] = False
+                report["fallback_reason"] = None
+                report["ai_error_category"] = None
+            else:
+                report["llm_provider"] = "local_evidence_engine"
+                report["llm_model"] = "deterministic-evidence-v1"
+                report["fallback_used"] = True
+                report["fallback_reason"] = llm_res.get("fallback_reason")
+                report["ai_error_category"] = llm_res.get("error_category")
+        else:
+            status_info = llm_adapter.get_ai_status()
+            if status_info["configured_provider"] in ("gemini", "openai"):
+                report["fallback_used"] = True
+                report["fallback_reason"] = "API key not configured; using local_evidence_engine."
+                report["ai_error_category"] = "not_configured"
 
         state["report"] = report
         state["proposed_approval"] = proposed_approval
