@@ -88,7 +88,7 @@ services:
       DEMO_MODE_ENABLED: "true"
       AI_PROVIDER: ${AI_PROVIDER:-gemini}
       AI_FALLBACK_PROVIDER: ${AI_FALLBACK_PROVIDER:-local_evidence_engine}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
