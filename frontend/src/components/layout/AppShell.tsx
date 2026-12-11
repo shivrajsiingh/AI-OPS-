@@ -11,6 +11,7 @@ import {
   CheckSquare,
   FileSearch,
   GitBranch,
+  HelpCircle,
   LayoutDashboard,
   LogOut,
   Network,
@@ -26,6 +27,11 @@ import { apiFetch } from "@/lib/api";
 import { useAppStore } from "@/stores/appStore";
 import type { NavSection, Project } from "@/types";
 import { StatusBadge } from "@/components/ui/Primitives";
+import {
+  DemoOnboarding,
+  TOUR_STEPS,
+  type OnboardingState,
+} from "@/components/onboarding/DemoOnboarding";
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentType<any> }> = [
   { id: "command-center", label: "Command Center", icon: LayoutDashboard },
@@ -82,6 +88,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const activeOrg = organizations.find((o) => o.id === activeOrgId);
   const activeProject = projects.find((p) => p.id === activeProjectId);
 
+  const { data: onboarding } = useQuery<OnboardingState>({
+    queryKey: ["demo-onboarding", token, activeOrgId],
+    queryFn: () => apiFetch("/auth/onboarding", { token }),
+    enabled: !!token && !!activeOrg?.is_demo,
+  });
+
+  async function updateOnboarding(
+    status: OnboardingState["status"],
+    current_step: number
+  ) {
+    if (!token) return;
+    await apiFetch("/auth/onboarding", {
+      method: "PATCH",
+      token,
+      body: JSON.stringify({ status, current_step }),
+    });
+    await queryClient.invalidateQueries({ queryKey: ["demo-onboarding"] });
+  }
+
+  const highlightedSection =
+    activeOrg?.is_demo &&
+    onboarding?.eligible &&
+    onboarding.status === "in_progress"
+      ? TOUR_STEPS.find((s) => s.step === onboarding.current_step)?.section
+      : null;
+
   async function handleDemoReset() {
     if (!activeOrgId || !activeProjectId || !token) return;
     await apiFetch(`/orgs/${activeOrgId}/projects/${activeProjectId}/demo/reset`, {
@@ -111,6 +143,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeSection === item.id;
+            const spotlight = highlightedSection === item.id;
             return (
               <button
                 key={item.id}
@@ -118,7 +151,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 data-testid={`nav-${item.id}`}
                 onClick={() => setActiveSection(item.id)}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs font-medium transition ${
-                  active
+                  spotlight
+                    ? "bg-blue-500/15 text-blue-200 border border-blue-500 ring-1 ring-blue-500/60"
+                    : active
                     ? "bg-[#161d28] text-slate-100 border border-[#2a3546]"
                     : "text-slate-400 hover:text-slate-200 hover:bg-[#11161f] border border-transparent"
                 }`}
@@ -195,16 +230,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             {activeProject?.is_demo && (
-              <button
-                type="button"
-                onClick={handleDemoReset}
-                data-testid="reset-demo-btn"
-                title="Reset isolated demo environment"
-                className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1.5 text-xs font-medium text-amber-300 transition"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset Demo</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => updateOnboarding("in_progress", 1)}
+                  data-testid="restart-guided-tour-btn"
+                  title="Start or restart interactive Demo Guided Tour"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 px-2.5 py-1.5 text-xs font-medium text-blue-300 transition"
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                  <span>Guided Tour</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDemoReset}
+                  data-testid="reset-demo-btn"
+                  title="Reset isolated demo environment"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1.5 text-xs font-medium text-amber-300 transition"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset Demo</span>
+                </button>
+              </>
             )}
 
             <button
@@ -232,6 +279,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Page Body */}
         <main className="flex-1 overflow-y-auto p-6">{children}</main>
       </div>
+
+      {activeOrg?.is_demo && onboarding && (
+        <DemoOnboarding onboarding={onboarding} onUpdate={updateOnboarding} />
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 """SQLAlchemy engine and session factory supporting PostgreSQL and SQLite fallback."""
 
 from collections.abc import Generator
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
@@ -40,7 +40,15 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    """Create all tables if they do not exist (used alongside Alembic migrations)."""
+    """Create all tables if they do not exist and ensure additive columns exist."""
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    insp = inspect(engine)
+    if "users" in insp.get_table_names():
+        cols = {c["name"] for c in insp.get_columns("users")}
+        with engine.begin() as conn:
+            if "demo_onboarding_status" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN demo_onboarding_status VARCHAR(32) DEFAULT 'not_started'"))
+            if "demo_onboarding_step" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN demo_onboarding_step INTEGER DEFAULT 0"))

@@ -68,3 +68,14 @@ class ProjectCreate(BaseModel):
     environment: str = Field(default="production", pattern="^(production|staging|development)$")
     description: str = ""
     repo_url: str = ""
+
+
+class OnboardingStateOut(BaseModel):
+    eligible: bool
+    status: str
+    current_step: int
+
+
+class OnboardingUpdateRequest(BaseModel):
+    status: str = Field(pattern="^(not_started|in_progress|completed|skipped)$")
+    current_step: int = Field(default=0, ge=0, le=12)

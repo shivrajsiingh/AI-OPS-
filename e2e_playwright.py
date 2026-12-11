@@ -28,6 +28,9 @@ def run_e2e():
         page.screenshot(path=os.path.join(SCREENSHOT_DIR, "00_auth_screen.png"))
 
         page.click('[data-testid="demo-login-btn"]')
+        page.wait_for_timeout(800)
+        if page.locator('[data-testid="skip-welcome-tour-btn"]').is_visible():
+            page.click('[data-testid="skip-welcome-tour-btn"]')
         page.wait_for_selector("text=Command Center", timeout=15000)
         page.wait_for_selector("text=Active Incidents", timeout=15000)
         page.wait_for_timeout(1000)
