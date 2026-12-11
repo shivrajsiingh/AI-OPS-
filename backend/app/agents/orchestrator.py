@@ -74,6 +74,7 @@ def _select_agents_and_plan(prompt: str) -> tuple[list[str], list[dict[str, Any]
         or intents["database"]
         or intents["latency_errors"]
         or intents["observability"]
+        or intents["deployments"]
     )
     if needs_observability:
         agents.append("ObservabilityAgent")
@@ -88,7 +89,7 @@ def _select_agents_and_plan(prompt: str) -> tuple[list[str], list[dict[str, Any]
         if intents["database"]:
             plan.append({"agent": "ObservabilityAgent", "tool": "query_slow_db_queries", "action": "Inspect database spans, SQL logs, and query statistics", "reason": "Evaluate whether inefficient database queries contribute to degradation"})
 
-    if intents["resources"] or intents["database"] or intents["latency_errors"] or not agents:
+    if intents["resources"] or intents["database"] or intents["latency_errors"] or intents["deployments"] or not agents:
         if "InfrastructureAgent" not in agents:
             agents.append("InfrastructureAgent")
         plan.append({"agent": "InfrastructureAgent", "tool": "query_infrastructure_topology", "action": "Inspect infrastructure health and service dependencies", "reason": "Check resource status, saturation, and blast radius"})
@@ -103,7 +104,7 @@ def _select_agents_and_plan(prompt: str) -> tuple[list[str], list[dict[str, Any]
             agents.append("SecurityAgent")
         plan.append({"agent": "SecurityAgent", "tool": "scan_security_findings", "action": "Check security findings and query OSV advisories", "reason": "Identify vulnerable packages or secret exposures"})
 
-    if intents["sre"] or intents["latency_errors"] or intents["resources"]:
+    if intents["sre"] or intents["latency_errors"] or intents["resources"] or intents["deployments"]:
         if "SREAgent" not in agents:
             agents.append("SREAgent")
         plan.append({"agent": "SREAgent", "tool": "get_slo_status", "action": "Evaluate SLO compliance and error budget", "reason": "Assess reliability and SLO burn impact"})
@@ -167,6 +168,9 @@ def _synthesize_evidence_report(
     cause_classification = "NO_ISSUES_OBSERVED"
 
     p = prompt.lower()
+    intents = _detect_prompt_intents(prompt)
+    failed_deployments = [d for d in deployments if d.get("status") == "failed"]
+
     if any(f["category"] == "dependency_cve" or "vuln" in p or "cve" in p or "security" in p for f in findings) and ("vuln" in p or "security" in p or "cve" in p):
         top_f = findings[0] if findings else None
         if top_f:
@@ -184,6 +188,36 @@ def _synthesize_evidence_report(
                 "impact_summary": "Updates dependency lockfile and triggers CI security checks; zero downtime.",
                 "payload": {"package": top_f["package"], "target_version": top_f["fixed_version"], "cve": top_f["cve_id"]},
             }
+    elif intents["deployments"] and not intents["database"] and failed_deployments:
+        failed_d = failed_deployments[0]
+        rel_inc = next((i for i in open_incidents if failed_d["service"] in (i.get("affected_services") or [])), None)
+        rel_log = next((l for l in error_logs if l.get("service") == failed_d["service"]), None)
+        corr_notes = []
+        if rel_log:
+            corr_notes.append(f"Matching log: [{rel_log['severity']}] {rel_log['message']}")
+        if rel_inc:
+            corr_notes.append(f"Associated incident: {rel_inc['title']} ({rel_inc['status']})")
+        corr_suffix = f" {' '.join(corr_notes)}" if corr_notes else ""
+        confirmed_causes.append(
+            f"Failed deployment {failed_d['id']} on {failed_d['service']} {failed_d['version']} "
+            f"(commit {failed_d['commit_sha']} in {failed_d.get('repository', 'NOT_AVAILABLE')}, deployed {failed_d['deployed_at']}): "
+            f"{failed_d['commit_message']}. Config diff: {failed_d['config_diff']}.{corr_suffix}"
+        )
+        source_references.append("list_deployments")
+        if rel_log:
+            source_references.append("query_logs")
+        if rel_inc:
+            source_references.append("list_open_incidents")
+        recommended_solution = f"Roll back {failed_d['service']} {failed_d['version']} to previous stable release and revert config diff."
+        risk_assessment = f"High — failed deployment (risk score {failed_d['risk_score']}) on {failed_d['service']}."
+        cause_classification = "CONFIRMED_CAUSE"
+        proposed_approval = {
+            "action_type": "rollback_deployment",
+            "title": f"Rollback failed deployment {failed_d['service']} {failed_d['version']}",
+            "description": f"Revert {failed_d['service']} configuration changes introduced in commit {failed_d['commit_sha']}.",
+            "impact_summary": "Restores last known healthy deployment configuration.",
+            "payload": {"service": failed_d["service"], "failed_version": failed_d["version"], "deployment_id": failed_d["id"]},
+        }
     elif any("OOMKilled" in l["message"] or "CrashLoopBackOff" in l["message"] for l in error_logs) or down_resources:
         down_svc = down_resources[0]["name"] if down_resources else "affected-service"
         confirmed_causes.append(
@@ -207,6 +241,13 @@ def _synthesize_evidence_report(
             if high_risk_dep
             else ""
         )
+        checkout_res = next((r for r in topo.get("all_resources", []) if r.get("name") == "checkout-service"), None)
+        replicas = (checkout_res.get("metadata") or {}).get("replicas") if checkout_res else None
+        if isinstance(replicas, int) and replicas > 0:
+            impact_calc = f"Reduces max potential DB connections from {replicas * 45} ({replicas} replicas * 45) to {replicas * 20} ({replicas} replicas * 20)."
+        else:
+            impact_calc = "Replica count unavailable; assuming 1 replica reduces max pool from 45 to 20 per pod."
+
         confirmed_causes.append(
             f"Database connection pool saturation on postgres-primary caused checkout-service latency spike and timeouts.{dep_note}"
         )
@@ -218,11 +259,11 @@ def _synthesize_evidence_report(
             "action_type": "rollback_deployment",
             "title": "Rollback checkout-service v2.14.3 DB_POOL_MAX config (45 -> 20)",
             "description": "Revert DB_POOL_MAX to 20 and restore STATEMENT_TIMEOUT_MS=3000 on checkout-service.",
-            "impact_summary": "Reduces max potential DB connections from 180 to 80 (within postgres-primary max_connections=100).",
+            "impact_summary": impact_calc,
             "payload": {"service": "checkout-service", "target_version": "v2.14.2", "DB_POOL_MAX": 20},
         }
-    elif any(d["status"] == "failed" for d in deployments):
-        failed_d = next(d for d in deployments if d["status"] == "failed")
+    elif failed_deployments:
+        failed_d = failed_deployments[0]
         confirmed_causes.append(
             f"Deployment {failed_d['service']} {failed_d['version']} failed (risk score {failed_d['risk_score']}). Config diff: {failed_d['config_diff']}."
         )
@@ -340,6 +381,12 @@ def _synthesize_evidence_report(
         "relevant_logs": error_logs[:5],
         "relevant_metrics": metrics_data.get("latest_metrics", [])[:8],
         "relevant_traces": traces_data.get("traces", [])[:2],
+        "deployments_evidence": {
+            "repository": deploys_data.get("repository", "NOT_AVAILABLE"),
+            "github_commits_status": deploys_data.get("github_commits_status", "NOT_AVAILABLE"),
+            "github_commits": deploys_data.get("github_commits", [])[:5],
+            "deployments": deployments[:5],
+        },
         "endpoint_metrics": endpoint_data.get("endpoints", [])[:5],
         "db_query_diagnostics": {
             "status": db_query_data.get("status", "NOT_QUERIED"),
@@ -382,12 +429,14 @@ def _verify_report(
     traces = evidence.get("query_traces", {}).get("traces", [])
     endpoint_data = evidence.get("query_endpoint_metrics", {})
     db_data = evidence.get("query_slow_db_queries", {})
+    deploys_data = evidence.get("list_deployments", {})
     incidents = evidence.get("list_open_incidents", {}).get("incidents", [])
 
     unhealthy = topo.get("unhealthy_resources", [])
     open_incidents = [i for i in incidents if i.get("status") not in ("RESOLVED", "CLOSED")]
     anomalies = evidence.get("detect_anomalies", {}).get("anomalies", [])
     breached_slos = [s for s in evidence.get("get_slo_status", {}).get("slos", []) if s.get("breached")]
+    deployments = deploys_data.get("deployments", [])
 
     limitations: list[str] = []
     if not logs:
@@ -398,6 +447,11 @@ def _verify_report(
         limitations.append("Endpoint-level telemetry is NOT AVAILABLE (no trace operations found to aggregate).")
     if intents["database"] and (not db_data or db_data.get("available") is False):
         limitations.append("Database query-level telemetry (slow SQL / pg_stat_statements) is NOT AVAILABLE.")
+    if intents["deployments"]:
+        if not deployments:
+            limitations.append("Deployment history is NOT AVAILABLE for this project.")
+        if deploys_data.get("github_commits_status") == "NOT_AVAILABLE":
+            limitations.append("Live GitHub repository commits are NOT AVAILABLE (GitHub integration not connected).")
 
     # Contradiction detection
     root_cause_lower = (report.get("root_cause") or "").lower()
@@ -411,6 +465,11 @@ def _verify_report(
         question_answered = False
     if intents["database"] and (not db_data or db_data.get("available") is False):
         question_answered = False
+    if intents["deployments"]:
+        if not deployments:
+            question_answered = False
+        elif not any(k in root_cause_lower for k in ("deploy", "version", "commit", "config", "rollout", "release")):
+            question_answered = False
 
     evidence_count = len(report.get("supporting_evidence", []))
     if report.get("supporting_evidence") == ["No error logs, anomalies, or unhealthy resources found."]:
@@ -536,13 +595,16 @@ async def run_agent_investigation(
         )
         if llm_adapter.active_provider() != "local_evidence_engine":
             system_msg = (
-                "You are AI OPS IncidentCommanderAgent. Correlate ONLY the provided diagnostic evidence. "
-                "Do NOT invent logs, metrics, traces, endpoints, or SQL queries. "
+                "You are AI OPS IncidentCommanderAgent. Answer the specific user prompt by correlating ONLY the provided diagnostic evidence. "
+                "If the prompt asks about a failed deployment, focus on deployment ID, service, version, commit SHA, config diff, and matching logs/incidents—do NOT substitute an unrelated database issue. "
+                "Do NOT invent deployment IDs, commit SHAs, logs, metrics, traces, endpoints, or SQL queries; state NOT_AVAILABLE if missing. "
                 "Return strict JSON with keys: root_cause (string), recommended_solution (string), "
                 "remediation_explanation (string), follow_up_questions (array of up to 3 short strings)."
             )
             user_ctx = str({
                 "prompt": state["prompt"],
+                "baseline_finding": report["root_cause"],
+                "deployments_evidence": report["deployments_evidence"],
                 "supporting_evidence": report["supporting_evidence"][:6],
                 "contributing_factors": report["contributing_factors"][:4],
                 "operational_memory": report["operational_memory_matches"][:2],

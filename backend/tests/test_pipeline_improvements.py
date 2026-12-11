@@ -169,3 +169,47 @@ def test_9_security_and_10_checkout_latency_and_11_approval_and_12_isolation(cli
         f"/api/v1/orgs/{p_org}/projects",
         headers={"Authorization": f"Bearer {p_token}"},
     ).json() == []
+
+
+def test_distinct_investigations_no_generic_reuse(client: TestClient):
+    demo = client.post("/api/v1/auth/demo-login")
+    token = demo.json()["access_token"]
+    org_id = demo.json()["organizations"][0]["id"]
+    headers = {"Authorization": f"Bearer {token}"}
+    project_id = client.get(f"/api/v1/orgs/{org_id}/projects", headers=headers).json()[0]["id"]
+    client.post(f"/api/v1/orgs/{org_id}/projects/{project_id}/demo/reset", headers=headers)
+
+    # 1. Failed deployment prompt must identify api-gateway v3.4.1 (NOT checkout DB pool)
+    dep_prompt = (
+        "Investigate the recent failed deployment affecting the project. Retrieve actual deployment history, "
+        "repository commits, configuration changes, service health metrics, relevant logs, distributed traces "
+        "and related incidents. Identify which deployment or configuration change is associated with the failure."
+    )
+    dep_inv = client.post(
+        f"/api/v1/orgs/{org_id}/projects/{project_id}/agents/investigate",
+        headers=headers,
+        json={"prompt": dep_prompt},
+    )
+    assert dep_inv.status_code == 201
+    dep_task = dep_inv.json()
+    assert "DeploymentAgent" in dep_task["selected_agents_json"]
+    dep_report = dep_task["report_json"]
+    assert "api-gateway" in dep_report["root_cause"]
+    assert "v3.4.1" in dep_report["root_cause"]
+    assert dep_report["deployments_evidence"]["deployments"][0]["commit_sha"] != ""
+    # GitHub not connected in baseline demo -> PARTIAL_EVIDENCE (not blindly VERIFIED)
+    assert dep_report["verification_status"] == "PARTIAL_EVIDENCE"
+    assert dep_report["question_answered"] is True
+
+    # 2. Checkout latency prompt still identifies postgres-primary & dynamic replica count (4 * 45 = 180)
+    lat_inv = client.post(
+        f"/api/v1/orgs/{org_id}/projects/{project_id}/agents/investigate",
+        headers=headers,
+        json={"prompt": "Investigate why checkout-service is experiencing high latency and DB pool saturation."},
+    )
+    assert lat_inv.status_code == 201
+    assert "postgres-primary" in lat_inv.json()["report_json"]["root_cause"]
+    approvals = client.get(
+        f"/api/v1/orgs/{org_id}/projects/{project_id}/approvals", headers=headers
+    ).json()
+    assert any("4 replicas" in a["impact_summary"] for a in approvals)

@@ -6,8 +6,9 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logging import redact_secrets
+from app.integrations.github import GitHubAdapter
 from app.integrations.osv import OSVAdapter
-from app.models.agent import OperationalMemory
+from app.models.agent import IntegrationConfig, OperationalMemory
 from app.models.infrastructure import (
     InfraEdge,
     InfraResource,
@@ -16,6 +17,7 @@ from app.models.infrastructure import (
     TelemetryTrace,
 )
 from app.models.operations import Deployment, Incident, SLOTarget, SecurityFinding
+from app.models.user import Project
 from app.services.anomaly_service import analyze_metric_anomalies
 
 
@@ -58,7 +60,12 @@ async def execute_tool(
                 if r.status != "healthy"
             ],
             "all_resources": [
-                {"name": r.name, "type": r.resource_type, "status": r.status}
+                {
+                    "name": r.name,
+                    "type": r.resource_type,
+                    "status": r.status,
+                    "metadata": r.metadata_json,
+                }
                 for r in resources
             ],
         }
@@ -130,6 +137,29 @@ async def execute_tool(
         }
 
     if tool_name == "list_deployments":
+        project = db.query(Project).filter(Project.id == project_id, Project.org_id == org_id).first()
+        gh_cfg = (
+            db.query(IntegrationConfig)
+            .filter(
+                IntegrationConfig.org_id == org_id,
+                IntegrationConfig.project_id == project_id,
+                IntegrationConfig.provider == "github",
+            )
+            .first()
+        )
+        gh_repo = ((gh_cfg.config_json or {}).get("repo") if gh_cfg else "") or ""
+        repo_display = gh_repo or (project.repo_url if project and project.repo_url else "NOT_AVAILABLE")
+
+        github_commits = []
+        github_commits_status = "NOT_AVAILABLE"
+        if gh_cfg and gh_cfg.status == "connected" and gh_repo:
+            gh_res = await GitHubAdapter().fetch_recent_commits(
+                gh_repo, token=settings.GITHUB_TOKEN, limit=5
+            )
+            if gh_res.get("ok"):
+                github_commits = gh_res.get("commits", [])
+                github_commits_status = "AVAILABLE"
+
         deployments = (
             db.query(Deployment)
             .filter(Deployment.org_id == org_id, Deployment.project_id == project_id)
@@ -139,16 +169,23 @@ async def execute_tool(
         )
         return {
             "deployment_count": len(deployments),
+            "repository": repo_display,
+            "github_commits_status": github_commits_status,
+            "github_commits": github_commits,
             "deployments": [
                 {
                     "id": d.id,
                     "service": d.service_name,
                     "version": d.version,
-                    "commit_sha": d.commit_sha,
-                    "commit_message": d.commit_message,
+                    "environment": d.environment,
+                    "author": d.author,
+                    "provider": d.provider,
+                    "repository": repo_display,
+                    "commit_sha": d.commit_sha or "NOT_AVAILABLE",
+                    "commit_message": d.commit_message or "NOT_AVAILABLE",
                     "status": d.status,
                     "risk_score": d.risk_score,
-                    "config_diff": d.config_diff_json,
+                    "config_diff": d.config_diff_json if d.config_diff_json else "NOT_AVAILABLE",
                     "deployed_at": d.deployed_at.isoformat(),
                 }
                 for d in deployments
