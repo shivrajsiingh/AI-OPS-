@@ -29,10 +29,15 @@ docker compose up --build -d
 ```
 3. Services exposed:
    - Frontend: `http://localhost:3000`
-   - Backend API & OpenAPI Docs: `http://localhost:8000/docs`
-   - Health Check: `http://localhost:8000/api/v1/health`
-   - PostgreSQL: `localhost:5432`
-   - Redis: `localhost:6379`
+   - Backend API & OpenAPI Docs: `http://localhost:8010/docs`
+   - Health Check: `http://localhost:8010/api/v1/health`
+   - PostgreSQL 16: `localhost:5432`
+   - Redis 7: `localhost:6379`
+   - Prometheus: `http://localhost:9090`
+   - Grafana Loki: `http://localhost:3100`
+   - OpenTelemetry Collector: `localhost:4317` (gRPC), `localhost:4318` (HTTP), `localhost:8889` (metrics)
+
+> Note: Inside Docker Compose (`ai-ops-net`), host port `8010` maps to container port `8000` (`8010:8000`). Set `GEMINI_API_KEY` (and optional `GEMINI_MODEL=gemini-3.5-flash-lite`) in `.env` for live Gemini reasoning; if unset, AI OPS automatically falls back to `local_evidence_engine`.
 
 ## 3. Security Notes
 - Never commit `.env` files or API tokens.
