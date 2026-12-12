@@ -28,7 +28,7 @@
 - **Does Gemini participate in complete investigations?** **Yes** (`provider=gemini`, `model=gemini-3.5-flash-lite`, `fallback_used=false`), and `VerificationAgent` independently validates Gemini's output against collected evidence.
 - **Does it identify different problems & work across repositories?** **Yes.** Verified distinct root causes for failed deployments vs DB pool saturation vs CVEs vs OTel outages, and verified 5 separate public repositories (`fastapi/fastapi`, `pallets/flask`, `vercel/next.js`, `expressjs/express`, `scikit-learn/scikit-learn`) with zero cross-project leakage.
 - **Subsystem Assessments** (measured by verified feature count / total features in [FEATURE_COMPLETENESS_MATRIX.md](./FEATURE_COMPLETENESS_MATRIX.md)):
-  - **Core Application**: `11 PASS / 17 total` (all auth, tenant, incident, memory, analytics, audit, and UI shell workflows verified).
+  - **Core Application**: `10 PASS / 6 PARTIAL / 1 MOCKED` (`17 total` in [FEATURE_COMPLETENESS_MATRIX.md](./FEATURE_COMPLETENESS_MATRIX.md); auth, tenant, incident, memory, analytics, audit, and UI shell workflows verified).
   - **AI Agents & Gemini**: **PASS** (12 tools, LangGraph 3-node graph, live Gemini + fallback, independent verification).
   - **Observability**: **PARTIAL** (OTel ingestion + PromQL + LogQL verified; UI does not yet proxy ad-hoc PromQL/LogQL).
   - **Integrations**: **REAL AND VERIFIED** for GitHub, OSV, OTel, Prometheus, Loki, and Host Docker (`NOT_CONFIGURED` inside container by design).

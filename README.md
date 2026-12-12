@@ -217,8 +217,8 @@ See [STATIC_AND_MOCK_DATA_AUDIT.md](./STATIC_AND_MOCK_DATA_AUDIT.md) for the com
 From [TEST_EXECUTION_REPORT.md](./TEST_EXECUTION_REPORT.md) and the subsequent onboarding verification run (`fcfbbd9`):
 
 - **Backend Pytest Suite**:
-  - Core independent audit suite: **`22 passed, 0 failed`** (`test_ai_ops.py`, `test_final_audit.py`, `test_integrations_e2e.py`, `test_pipeline_improvements.py`, `test_gemini_integration.py`).
-  - Latest full suite including `test_onboarding.py`: **`23 passed, 0 failed`** (`60.37s`).
+  - Unified latest execution (all 6 test files including `test_onboarding.py`): **`23 passed, 0 failed`** (`51.08s`).
+  - Prior independent audit snapshot in [TEST_EXECUTION_REPORT.md](./TEST_EXECUTION_REPORT.md) (5 test files prior to onboarding feature): **`22 passed, 0 failed`**.
 - **Docker Stack**: **`7` containers verified healthy/running** (`postgres`, `redis`, `prometheus`, `loki`, `otel-collector`, `backend`, `frontend`).
 - **Browser Audit (Playwright)**: **`14/14` sidebar sections** verified with **`0` console errors**, **`0` HTTP >= 400 errors**, and **`0` request failures** (`initial_load_ms = 2982.4ms`).
 - **Live Gemini Integration**: Verified (`provider=gemini`, `model=gemini-3.5-flash-lite`, `fallback_used=false`) for both failed deployment (`PARTIAL_EVIDENCE`) and checkout latency (`VERIFIED`) investigations.
@@ -272,7 +272,7 @@ All screenshots below are genuine captures from the running application (zero mo
 
 Per [FEATURE_COMPLETENESS_MATRIX.md](./FEATURE_COMPLETENESS_MATRIX.md) (17 evaluated features):
 
-- **`10 PASS`** | **`6 PARTIAL`** | **`1 MOCKED`** (`Judge Demo & Chaos Mode`, intentionally synthetic `DEMO DATA`). *(Note: [AUDIT_REPORT.md](./AUDIT_REPORT.md) summarizes Core Application as `11 PASS / 17 total`, while the detailed matrix marks `Remediation & Approvals` as `PARTIAL` because external GitHub PR / Kubernetes write execution is not enabled without write tokens.)*
+- **`10 PASS`** | **`6 PARTIAL`** | **`1 MOCKED`** (`Judge Demo & Chaos Mode`, intentionally synthetic `DEMO DATA`). *(Consistent with both [AUDIT_REPORT.md](./AUDIT_REPORT.md) and [FEATURE_COMPLETENESS_MATRIX.md](./FEATURE_COMPLETENESS_MATRIX.md).)*
 - **Static `mttd_minutes = 2.4`**: `GET .../sre` returns a hardcoded `2.4` placeholder when incidents exist because detection-to-alert acknowledgement timestamps are not yet stored (`operations.py#L428`). `MTTR` *is* calculated dynamically from `resolved_at - detected_at`.
 - **`PARTIAL` features in the matrix**:
   1. **Observability Center**: OTLP ingestion works end-to-end; UI does not yet proxy ad-hoc PromQL/LogQL queries.
